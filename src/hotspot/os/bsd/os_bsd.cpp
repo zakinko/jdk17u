@@ -111,6 +111,11 @@
 #include <lwp.h>
 #endif
 
+#ifdef __DragonFly__
+  #include <pthread_np.h>
+  #include <link.h>
+#endif
+
 #ifdef __OpenBSD__
   #include <pthread_np.h>
   #include <link_elf.h>
@@ -184,7 +189,7 @@ julong os::Bsd::available_memory() {
   if (kerr == KERN_SUCCESS) {
     available = vmstat.free_count * os::vm_page_size();
   }
-#elif defined(__FreeBSD__)
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
   static const char *vm_stats[] = {
     "vm.stats.vm.v_free_count",
     "vm.stats.vm.v_cache_count",
@@ -963,6 +968,8 @@ pid_t os::Bsd::gettid() {
   retval = getthrid();
 #elif defined(__NetBSD__)
   retval = (pid_t) _lwp_self();
+#elif defined(__DragonFly__)
+  retval = (pid_t) lwp_gettid();
 #endif
 
   if (retval == -1) {
@@ -974,7 +981,7 @@ pid_t os::Bsd::gettid() {
 intx os::current_thread_id() {
 #ifdef __APPLE__
   return (intx)os::Bsd::gettid();
-#elif defined(__FreeBSD__)
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
   return (intx)os::Bsd::gettid();
 #else
   return (intx)::pthread_self();
@@ -1173,6 +1180,22 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen) {
   return os::get_default_process_handle();
 #else
   log_info(os)("attempting shared library load of %s", filename);
+#ifdef __DragonFly__
+  // DragonFly's ld-elf.so.2 takes the ELF header of a file shorter than
+  // one from a mapping past the end of the file, and the process dies in
+  // the runtime linker instead of dlopen failing.  Refuse such a file
+  // here, as the other systems' runtime linkers do.
+  struct stat st;
+  if (::stat(filename, &st) == 0 && S_ISREG(st.st_mode) &&
+      st.st_size < (off_t)sizeof(Elf32_Ehdr)) {
+    if (ebuf != NULL && ebuflen > 0) {
+      jio_snprintf(ebuf, ebuflen, "%s: invalid file format", filename);
+    }
+    Events::log_dll_message(NULL, "Loading shared library %s failed, file too short", filename);
+    log_info(os)("shared library load of %s failed, file too short", filename);
+    return NULL;
+  }
+#endif
   void * result= ::dlopen(filename, RTLD_LAZY);
   if (result != NULL) {
     Events::log_dll_message(NULL, "Loaded shared library %s", filename);
@@ -1400,7 +1423,7 @@ static int iter_callback(struct dl_phdr_info *info, size_t size, void* d) {
 }
 #endif
 
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(__DragonFly__)
 struct loaded_modules_info_param {
   os::LoadedModulesCallbackFunc callback;
   void *param;
@@ -1442,7 +1465,7 @@ static int dl_iterate_callback(struct dl_phdr_info *info, size_t size, void *dat
 #endif
 
 int os::get_loaded_modules_info(os::LoadedModulesCallbackFunc callback, void *param) {
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(__DragonFly__)
   struct loaded_modules_info_param callback_param = {callback, param};
   return dl_iterate_phdr(&dl_iterate_callback, &callback_param);
 #elif defined(RTLD_DI_LINKMAP)
@@ -2437,7 +2460,7 @@ void os::set_native_thread_name(const char *name) {
     char buf[MAXTHREADNAMESIZE];
     snprintf(buf, sizeof(buf), "Java: %s", name);
     pthread_setname_np(buf);
-#elif defined(__FreeBSD__) || defined(__OpenBSD__)
+#elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
     pthread_set_name_np(pthread_self(), name);
 #elif defined(__NetBSD__)
     pthread_setname_np(pthread_self(), "%s", const_cast<char *>(name));

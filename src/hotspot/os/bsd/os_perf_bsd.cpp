@@ -522,6 +522,9 @@ int CPUPerformanceInterface::CPUPerformance::context_switch_rate(double* rate) {
   }
 
   jvm_context_switches = (unsigned int)js.swtch;
+#else
+  // DragonFly: no counter is read here yet.
+  return FUNCTIONALITY_NOT_IMPLEMENTED;
 #endif
 
   int result = OS_OK;
