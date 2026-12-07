@@ -49,7 +49,10 @@ public final class PortConfig {
         } else if (os.contains("OS X")) {
             defaultLower = 49152;
             defaultUpper = 65535;
-        } else if (os.startsWith("FreeBSD")) {
+        } else if (os.startsWith("FreeBSD") || os.startsWith("DragonFly")) {
+            // getLower0 and getUpper0 read net.inet.ip.portrange.first and
+            // .last on both; these values are only the fallback.  Without an
+            // arm here DragonFly threw "unknown OS" before asking.
             defaultLower = 10000;
             defaultUpper = 65535;
         } else if (os.startsWith("NetBSD")) {

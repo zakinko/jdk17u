@@ -212,6 +212,12 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
           VAR_OS_ENV=bsd.netbsd ;;
       esac
       ;;
+    *dragonfly*)
+      # DragonFly's triple names it without "bsd", so the arm above misses it.
+      VAR_OS=bsd
+      VAR_OS_ENV=bsd.dragonfly
+      VAR_OS_TYPE=unix
+      ;;
     *cygwin*)
       VAR_OS=windows
       VAR_OS_ENV=windows.cygwin
