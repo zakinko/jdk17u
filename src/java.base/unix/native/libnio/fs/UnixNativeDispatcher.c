@@ -1526,6 +1526,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_fgetxattr0(JNIEnv* env, jclass clazz,
 #elif defined(__FreeBSD__) || defined(__NetBSD__)
     res = extattr_get_fd(fd, EXTATTR_NAMESPACE_USER, name, value, (size_t)valueLen);
 #else
+    (void)name; (void)value;
     throwUnixException(env, ENOTSUP);
 #endif
 
@@ -1549,6 +1550,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_fsetxattr0(JNIEnv* env, jclass clazz,
 #elif defined(__FreeBSD__) || defined(__NetBSD__)
     res = extattr_set_fd(fd, EXTATTR_NAMESPACE_USER, name, value, (size_t)valueLen);
 #else
+    (void)name; (void)value;
     throwUnixException(env, ENOTSUP);
 #endif
 
@@ -1570,6 +1572,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_fremovexattr0(JNIEnv* env, jclass clazz,
 #elif defined(__FreeBSD__) || defined(__NetBSD__)
     res = extattr_delete_fd(fd, EXTATTR_NAMESPACE_USER, name);
 #else
+    (void)name;
     throwUnixException(env, ENOTSUP);
 #endif
 
@@ -1591,6 +1594,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_flistxattr(JNIEnv* env, jclass clazz,
 #elif defined(__FreeBSD__) || defined(__NetBSD__)
     res = extattr_list_fd(fd, EXTATTR_NAMESPACE_USER, list, (size_t)size);
 #else
+    (void)list;
     throwUnixException(env, ENOTSUP);
 #endif
 
