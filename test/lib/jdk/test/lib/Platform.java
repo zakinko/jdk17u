@@ -263,6 +263,11 @@ public class Platform {
             return false; // SA not implemented.
         } else if (isOpenBSD()) {
             return false; // SA not implemented.
+        } else if (osName.toLowerCase().equals("netbsd") || (isBSD() && !isX64())) {
+            // jdk-options.m4 leaves INCLUDE_SA false for NetBSD, and for any
+            // BSD outside x86_64, so jhsdb is not in the image and every test
+            // that runs it reports a missing file instead of being skipped.
+            return false;
         } else if (isLinux()) {
             if (isS390x() || isARM()) {
                 return false; // SA not implemented.
