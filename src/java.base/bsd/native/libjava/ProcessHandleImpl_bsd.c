@@ -45,6 +45,18 @@
 #include <sys/param.h> // For MAXPATHLEN
 #include <sys/user.h>  // For kinfo_proc
 #endif
+#ifdef __DragonFly__
+#include <sys/param.h> // For MAXPATHLEN
+#include <sys/kinfo.h> // For kinfo_proc
+// p_flags bits kinfo_proc's kp_flags carries; <sys/proc.h> defines them only
+// for _KERNEL and _KERNEL_STRUCTURES.  The values are those of 6.4.
+#ifndef P_SYSTEM
+#define P_SYSTEM 0x00200
+#endif
+#ifndef P_WEXIT
+#define P_WEXIT  0x02000
+#endif
+#endif
 
 /* TODO: Refactor. */
 #define RESTARTABLE(_cmd, _result) do { \
@@ -68,6 +80,14 @@
 #define KI_UID         ki_uid
 #define KI_START_SEC   ki_start.tv_sec
 #define KI_START_USEC  ki_start.tv_usec
+#elif defined(__DragonFly__)
+// The same shape as FreeBSD's, with a kp_ prefix.
+#define KINFO_PROC_T   kinfo_proc
+#define KI_PID         kp_pid
+#define KI_PPID        kp_ppid
+#define KI_UID         kp_uid
+#define KI_START_SEC   kp_start.tv_sec
+#define KI_START_USEC  kp_start.tv_usec
 #elif defined(__NetBSD__)
 #define KERN_PROC_MIB  KERN_PROC2
 #define KINFO_PROC_T   kinfo_proc2
@@ -129,12 +149,18 @@ jint os_getChildren(JNIEnv *env, jlong jpid, jlongArray jarray,
     }
 
     // Get buffer size needed to read all processes
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(__DragonFly__)
     u_int namelen = 6;
     int mib[6] = {CTL_KERN, KERN_PROC_MIB, KERN_PROC_ALL, 0, sizeof(struct KINFO_PROC_T), 0};
 #else
     u_int namelen = 3;
+#ifdef __DragonFly__
+    // DragonFly has no KERN_PROC_PROC; KERN_PROC_ALL gives one entry per
+    // process unless KERN_PROC_FLAG_LWP is asked for.
+    int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+#else
     int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC};
+#endif
 #endif
     if (sysctl(mib, namelen, NULL, &bufSize, NULL, 0) < 0) {
         JNU_ThrowByNameWithLastError(env,
@@ -149,7 +175,7 @@ jint os_getChildren(JNIEnv *env, jlong jpid, jlongArray jarray,
         return -1;
     }
 
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(__DragonFly__)
     mib[5] = bufSize / sizeof(struct KINFO_PROC_T);
 #endif
 
@@ -234,7 +260,7 @@ pid_t os_getParentPidAndTimings(JNIEnv *env, pid_t jpid,
     size_t bufSize = sizeof kp;
 
     // Read the process info for the specific pid
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(__DragonFly__)
     u_int namelen = 6;
     int mib[6] = {CTL_KERN, KERN_PROC_MIB, KERN_PROC_PID, pid, bufSize, 1};
 #else
@@ -268,7 +294,14 @@ pid_t os_getParentPidAndTimings(JNIEnv *env, pid_t jpid,
         ppid = kp.KI_PPID;
     }
 
-#ifndef __FreeBSD__
+#if defined(__DragonFly__)
+    // DragonFly sums the live threads' times into kp_lwp, in microseconds,
+    // so unlike FreeBSD below it can answer for a process other than this
+    // one.  kp_ru holds only what exited threads used; ps reads kp_lwp too.
+    jlong microsecs = (jlong)(kp.kp_lwp.kl_uticks + kp.kp_lwp.kl_sticks +
+                              kp.kp_lwp.kl_iticks);
+    *totalTime = microsecs * 1000;
+#elif !defined(__FreeBSD__)
     jlong microsecs = kp.p_uutime_sec * 1000 * 1000 + kp.p_uutime_usec +
         kp.p_ustime_sec * 1000 * 1000 + kp.p_ustime_usec;
     *totalTime = microsecs * 1000;
@@ -296,7 +329,7 @@ static uid_t getUID(pid_t pid) {
     size_t bufSize = sizeof kp;
 
     // Read the process info for the specific pid
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(__DragonFly__)
     u_int namelen = 6;
     int mib[6] = {CTL_KERN, KERN_PROC_MIB, KERN_PROC_PID, pid, bufSize, 1};
 #else
@@ -412,6 +445,25 @@ void os_getCmdlineAndUserInfo(JNIEnv *env, jobject jinfo, pid_t pid) {
     mib[1] = KERN_PROC;
     mib[2] = KERN_PROC_PATHNAME;
     mib[3] = pid;
+#ifdef __DragonFly__
+    // DragonFly's kern.proc.pathname hands a process that is part way
+    // through exit -- its file descriptor table already freed, p_fd NULL --
+    // to cache_fullpath(), and the kernel stops dead; a guest running
+    // jdk/tier1 froze that way just after InfoTest had killed its children.
+    // Such a process has no executable to report, and neither has a system
+    // process, so do not ask.  P_WEXIT is set at the start of exit1(), well
+    // before fdfree().
+    {
+        struct KINFO_PROC_T kp;
+        size_t kpSize = sizeof kp;
+        int kpMib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+        if (sysctl(kpMib, 4, &kp, &kpSize, NULL, 0) == -1 || kpSize == 0 ||
+            kp.kp_stat == SZOMB ||
+            (kp.kp_flags & (P_WEXIT | P_SYSTEM)) != 0) {
+            return;
+        }
+    }
+#endif
     if (sysctl(mib, 4, cmd, &size, NULL, 0) == -1) {
         if (errno != EINVAL && errno != ESRCH && errno != EPERM && errno != ENOENT) {
             JNU_ThrowByNameWithLastError(env,
